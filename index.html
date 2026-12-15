@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Bambu</title>
+<style>
+body{margin:0;background:#111;color:#fff;font:20px sans-serif}
+#log{padding:12px 20px;background:#222;color:#9f9}
+#out{padding:12px 20px;column-count:2}
+#setup{display:none;padding:20px;font-size:26px}
+#addr,#ok{font-size:26px}
+#addr{width:450px}
+</style></head>
+<body>
+<div id="log">Starter...</div>
+<div id="setup">
+  HA-adresse (fx 192.168.1.10:8123):<br>
+  <input id="addr"> <button id="ok">OK</button>
+</div>
+<div id="out"></div>
+<script>
+var HA = null;
+try { HA = localStorage.getItem('ha'); } catch (e) {}
+
+function log(t){ document.getElementById('log').textContent = t; }
+function esc(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;'); }
+
+function showSetup(msg){
+  log(msg);
+  document.getElementById('setup').style.display = 'block';
+  var a = document.getElementById('addr');
+  a.value = HA || '';
+  a.focus();
+}
+
+document.getElementById('ok').onclick = function(){
+  HA = document.getElementById('addr').value.replace(/\s/g, '');
+  try { localStorage.setItem('ha', HA); } catch (e) { log('Kunne ikke gemme adressen'); }
+  document.getElementById('setup').style.display = 'none';
+  load();
+};
+
+function load(){
+  log('Henter konfiguration fra ' + HA + '...');
+  var s = document.createElement('script');
+  s.src = 'http://' + HA + '/local/tvconfig.js';
+  s.onload = start;
+  s.onerror = function(){ showSetup('Kunne ikke hente tvconfig.js. Tjek adressen.'); };
+  document.head.appendChild(s);
+}
+
+function start(){
+  var c = window.TVCONFIG;
+  if (!c) { log('Ingen TVCONFIG'); return; }
+  var ws = new WebSocket('ws://' + HA + '/api/websocket');
+  ws.onmessage = function(m){
+    var d = JSON.parse(m.data);
+    if (d.type === 'auth_required') ws.send(JSON.stringify({type:'auth', access_token:c.token}));
+    else if (d.type === 'auth_ok') { log('Logget ind'); ws.send(JSON.stringify({id:1, type:'get_states'})); }
+    else if (d.type === 'auth_invalid') log('Forkert token');
+    else if (d.type === 'result' && d.id === 1) show(d.result, c.filter || '');
+  };
+  ws.onerror = function(){ showSetup('WebSocket-fejl. Tjek adressen.'); };
+}
+
+function show(states, f){
+  f = f.toLowerCase();
+  var h = '', n = 0;
+  states.forEach(function(x){
+    if (x.entity_id.toLowerCase().indexOf(f) > -1) { n++; h += esc(x.entity_id) + ': ' + esc(x.state) + '<br>'; }
+  });
+  document.getElementById('out').innerHTML = h;
+  log('Fandt ' + n + ' entiteter');
+}
+
+if (HA) load(); else showSetup('Skriv adressen til Home Assistant');
+</script></body></html>

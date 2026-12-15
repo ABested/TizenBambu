@@ -1,0 +1,9 @@
+{
+  "name": "BambuTest",
+  "version": "0.0.1",
+  "description": "Bambu via Home Assistant",
+  "packageType": "app",
+  "appName": "Bambu Test",
+  "appPath": "index.html",
+  "keys": []
+}
