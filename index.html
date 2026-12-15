@@ -7,6 +7,7 @@ body{margin:0;background:#111;color:#fff;font:20px sans-serif}
 #setup{display:none;padding:20px;font-size:26px}
 #addr,#ok{font-size:26px}
 #addr{width:450px}
+button:focus{outline:4px solid #2a6cf0}
 </style></head>
 <body>
 <div id="log">Starter...</div>
@@ -30,12 +31,21 @@ function showSetup(msg){
   a.focus();
 }
 
-document.getElementById('ok').onclick = function(){
+function submitAddr(){
   HA = document.getElementById('addr').value.replace(/\s/g, '');
   try { localStorage.setItem('ha', HA); } catch (e) { log('Kunne ikke gemme adressen'); }
   document.getElementById('setup').style.display = 'none';
   load();
-};
+}
+document.getElementById('ok').onclick = submitAddr;
+
+document.getElementById('addr').addEventListener('keydown', function(e){
+  if (e.keyCode === 13 || e.keyCode === 65376) { e.preventDefault(); submitAddr(); }
+  else if (e.keyCode === 40) { document.getElementById('ok').focus(); }
+});
+document.getElementById('ok').addEventListener('keydown', function(e){
+  if (e.keyCode === 38) document.getElementById('addr').focus();
+});
 
 function load(){
   log('Henter konfiguration fra ' + HA + '...');

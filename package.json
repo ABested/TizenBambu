@@ -1,6 +1,6 @@
 {
   "name": "BambuTest",
-  "version": "0.0.1",
+  "version": "0.0.3",
   "description": "Bambu via Home Assistant",
   "packageType": "app",
   "appName": "Bambu Test",
