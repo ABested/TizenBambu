@@ -1,84 +1,225 @@
 <!DOCTYPE html>
-<html><head><meta charset="utf-8"><title>Bambu</title>
+<html lang="da"><head><meta charset="utf-8"><title>Prinny</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
-body{margin:0;background:#111;color:#fff;font:20px sans-serif}
-#log{padding:12px 20px;background:#222;color:#9f9}
-#out{padding:12px 20px;column-count:2}
-#setup{display:none;padding:20px;font-size:26px}
-#addr,#ok{font-size:26px}
-#addr{width:450px}
-button:focus{outline:4px solid #2a6cf0}
+:root{--bg:#0e2530;--ink:#eef3f5;--dim:#7f99a4;--amber:#ffb347;--teal:#7fe0d0;--red:#ff7b6b;--line:#1d3b4a}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:"Avenir Next","Segoe UI",Roboto,"Helvetica Neue",sans-serif;overflow:hidden}
+#log{display:none;position:fixed;top:0;left:0;right:0;padding:8px 24px;font-size:20px;color:var(--teal);background:#0a1c25;z-index:9}
+#setup{display:none;padding:110px 80px 0;font-size:34px}
+#addr,#ok{font-size:34px;padding:8px 14px}
+#addr{width:560px}
+button:focus,input:focus{outline:4px solid var(--amber)}
+
+#main{display:none;grid-template-columns:1fr 150px 760px;column-gap:80px;height:100%;padding:90px 90px 70px}
+#banner{position:fixed;top:0;left:0;right:0;padding:12px 90px;font-size:28px;font-weight:600;background:var(--red);color:#2b0b07;display:none}
+.left{display:flex;flex-direction:column;justify-content:center;min-width:0}
+.num{display:flex;align-items:baseline;line-height:.95;font-weight:200;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
+#pct{font-size:330px}
+.unit{font-size:120px;color:var(--dim);margin-left:12px}
+#task{margin-top:34px;font-size:60px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#state{margin-top:8px;font-size:38px;color:var(--amber)}
+#state.done{color:var(--teal)}
+#state.bad{color:var(--red)}
+#when{margin-top:10px;font-size:32px;color:var(--dim)}
+
+.stack{position:relative;align-self:center;height:720px;overflow:hidden;
+  background:repeating-linear-gradient(to top,var(--line) 0 4px,transparent 4px 10px)}
+#fill{position:absolute;left:0;right:0;bottom:0;height:0;transition:height 1.2s ease;
+  background:repeating-linear-gradient(to top,var(--amber) 0 4px,transparent 4px 10px)}
+.stack.done #fill{background:repeating-linear-gradient(to top,var(--teal) 0 4px,transparent 4px 10px)}
+
+.right{display:flex;flex-direction:column;justify-content:center;min-width:0}
+#camwrap{width:760px;height:427px;border-radius:14px;overflow:hidden;background:#0a1c25}
+#cam{width:100%;height:100%;object-fit:cover;display:block}
+.temps{display:flex;justify-content:space-between;margin-top:40px}
+.temps b{display:block;font-size:52px;font-weight:600;font-variant-numeric:tabular-nums}
+.temps span{font-size:26px;color:var(--dim)}
+#ams{list-style:none;margin:36px 0 0;padding:0;font-size:30px}
+#ams li{padding:7px 0 7px 22px;border-left:6px solid var(--line);color:var(--ink)}
+#ams li.empty{color:var(--dim)}
+#ams li.act{border-left-color:var(--amber)}
+#amsinfo{margin-top:14px;font-size:26px;color:var(--dim)}
 </style></head>
 <body>
-<div id="log">Starter...</div>
+<div id="log"></div>
 <div id="setup">
-  HA-adresse (fx 192.168.1.10:8123):<br>
+  Adressen til Home Assistant (fx 192.168.1.10:8123)<br><br>
   <input id="addr"> <button id="ok">OK</button>
 </div>
-<div id="out"></div>
+<div id="banner"></div>
+<div id="main">
+  <section class="left">
+    <div class="num"><span id="pct">0</span><span class="unit">%</span></div>
+    <div id="task"></div>
+    <div id="state"></div>
+    <div id="when"></div>
+  </section>
+  <div class="stack" id="stack"><div id="fill"></div></div>
+  <section class="right">
+    <div id="camwrap"><img id="cam" alt=""></div>
+    <div class="temps">
+      <div><b id="nozzle">-</b><span>Dyse</span></div>
+      <div><b id="bed">-</b><span>Printbed</span></div>
+      <div><b id="layer">-</b><span>Lag</span></div>
+    </div>
+    <ul id="ams"></ul>
+    <div id="amsinfo"></div>
+  </section>
+</div>
+
 <script>
-var HA = null;
+var P = 'prinny';           // printerens navn i Home Assistant
+var HA = null, S = {}, ws = null, seen = false, dirty = false, camBase = null;
 try { HA = localStorage.getItem('ha'); } catch (e) {}
 
-function log(t){ document.getElementById('log').textContent = t; }
+function $(i){ return document.getElementById(i); }
 function esc(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;'); }
+function log(t){ var e = $('log'); e.textContent = t; e.style.display = t ? 'block' : 'none'; }
+function v(type, name){ var x = S[type + '.' + P + '_' + name]; return x ? x.state : null; }
+function num(x){ var f = parseFloat(x); return isNaN(f) ? null : f; }
+function ok(x){ return x !== null && x !== undefined && x !== 'unknown' && x !== 'unavailable' && x !== ''; }
+function pad(x){ return (x < 10 ? '0' : '') + x; }
+function dur(min){ min = Math.round(min); var h = Math.floor(min / 60), m = min % 60; return h ? h + ' t ' + m + ' min' : m + ' min'; }
+function at(d){
+  if (isNaN(d)) return '';
+  var t = pad(d.getHours()) + ':' + pad(d.getMinutes());
+  return d.toDateString() === new Date().toDateString() ? 'kl. ' + t : d.getDate() + '/' + (d.getMonth() + 1) + ' kl. ' + t;
+}
+function deg(a, t){ return a === null ? '-' : Math.round(a) + '°' + (t > 0 ? ' / ' + Math.round(t) + '°' : ''); }
+
+var LABEL = { running:'Printer', pause:'På pause', finish:'Færdig', failed:'Printet fejlede',
+              idle:'Klar', prepare:'Forbereder', slicing:'Klargør' };
+
+function render(){
+  dirty = false;
+  var status = v('sensor', 'print_status');
+  var active = status === 'running' || status === 'pause' || status === 'prepare';
+  var done = status === 'finish';
+
+  var p = num(v('sensor', 'print_progress')); if (p === null) p = 0;
+  $('pct').textContent = Math.round(p);
+
+  var task = v('sensor', 'task_name');
+  $('task').textContent = (ok(task) && task !== 'idle') ? task : (v('sensor', 'printer_name') || 'Prinny');
+
+  var stage = v('sensor', 'current_stage');
+  var extra = (active && ok(stage) && stage !== 'printing' && stage !== 'idle') ? ' (' + stage.replace(/_/g, ' ') + ')' : '';
+  var se = $('state');
+  se.textContent = (LABEL[status] || status || '') + extra;
+  se.className = done ? 'done' : (status === 'failed' ? 'bad' : '');
+  $('stack').className = 'stack' + (done ? ' done' : '');
+
+  var w = '';
+  var rem = num(v('sensor', 'remaining_time'));
+  var end = v('sensor', 'end_time');
+  if (active && rem !== null) w = dur(rem) + ' tilbage, færdig ' + at(new Date(Date.now() + rem * 60000));
+  else if ((done || status === 'failed') && ok(end)) w = (done ? 'Færdig ' : 'Stoppet ') + at(new Date(end));
+  $('when').textContent = w;
+
+  var cur = num(v('sensor', 'current_layer')), tot = num(v('sensor', 'total_layer_count'));
+  $('layer').textContent = (cur !== null && tot) ? cur + ' / ' + tot : '-';
+  var h = (cur !== null && tot) ? cur / tot * 100 : p;
+  $('fill').style.height = Math.max(0, Math.min(100, h)) + '%';
+
+  $('nozzle').textContent = deg(num(v('sensor', 'nozzle_temperature')), num(v('sensor', 'nozzle_target_temperature')));
+  $('bed').textContent = deg(num(v('sensor', 'bed_temperature')), num(v('sensor', 'target_bed_temperature')));
+
+  var act = v('sensor', 'active_tray'), li = '';
+  for (var i = 1; i <= 4; i++) {
+    var nm = v('sensor', 'ams_tray_' + i);
+    var empty = !ok(nm) || nm === 'Empty';
+    var cls = empty ? 'empty' : (ok(act) && act === nm ? 'act' : '');
+    li += '<li class="' + cls + '">' + i + '  ' + (empty ? 'Tom' : esc(nm)) + '</li>';
+  }
+  $('ams').innerHTML = li;
+  var at_ = num(v('sensor', 'ams_temperatur')), hu = num(v('sensor', 'ams_fugtighed'));
+  $('amsinfo').textContent = (at_ !== null && hu !== null) ? 'AMS ' + Math.round(at_) + '° og ' + Math.round(hu) + ' % fugt' : '';
+
+  var msg = [];
+  if (v('binary_sensor', 'online') === 'off') msg.push('Printeren er offline');
+  if (v('binary_sensor', 'print_error') === 'on') msg.push('Printerfejl');
+  if (v('binary_sensor', 'hms_errors') === 'on') msg.push('HMS-advarsel');
+  var b = $('banner');
+  b.textContent = msg.join(', ');
+  b.style.display = msg.length ? 'block' : 'none';
+
+  var cam = S['camera.' + P + '_camera'];
+  if (cam && cam.attributes && cam.attributes.entity_picture) camBase = cam.attributes.entity_picture;
+}
+
+function camTick(){
+  if (!camBase || !HA) return;
+  $('cam').src = 'http://' + HA + camBase + (camBase.indexOf('?') > -1 ? '&' : '?') + 't=' + Date.now();
+}
 
 function showSetup(msg){
   log(msg);
-  document.getElementById('setup').style.display = 'block';
-  var a = document.getElementById('addr');
-  a.value = HA || '';
-  a.focus();
+  $('main').style.display = 'none';
+  $('setup').style.display = 'block';
+  var a = $('addr'); a.value = HA || ''; a.focus();
 }
 
 function submitAddr(){
-  HA = document.getElementById('addr').value.replace(/\s/g, '');
+  HA = $('addr').value.replace(/\s/g, '');
   try { localStorage.setItem('ha', HA); } catch (e) { log('Kunne ikke gemme adressen'); }
-  document.getElementById('setup').style.display = 'none';
+  $('setup').style.display = 'none';
   load();
 }
-document.getElementById('ok').onclick = submitAddr;
-
-document.getElementById('addr').addEventListener('keydown', function(e){
+$('ok').onclick = submitAddr;
+$('addr').addEventListener('keydown', function(e){
   if (e.keyCode === 13 || e.keyCode === 65376) { e.preventDefault(); submitAddr(); }
-  else if (e.keyCode === 40) { document.getElementById('ok').focus(); }
+  else if (e.keyCode === 40) $('ok').focus();
 });
-document.getElementById('ok').addEventListener('keydown', function(e){
-  if (e.keyCode === 38) document.getElementById('addr').focus();
-});
+$('ok').addEventListener('keydown', function(e){ if (e.keyCode === 38) $('addr').focus(); });
 
 function load(){
   log('Henter konfiguration fra ' + HA + '...');
   var s = document.createElement('script');
-  s.src = 'http://' + HA + '/local/tvconfig.js';
-  s.onload = start;
+  s.src = 'http://' + HA + '/local/tvconfig.js?t=' + Date.now();
+  s.onload = connect;
   s.onerror = function(){ showSetup('Kunne ikke hente tvconfig.js. Tjek adressen.'); };
   document.head.appendChild(s);
 }
 
-function start(){
+function connect(){
   var c = window.TVCONFIG;
   if (!c) { log('Ingen TVCONFIG'); return; }
-  var ws = new WebSocket('ws://' + HA + '/api/websocket');
+  seen = false;
+  ws = new WebSocket('ws://' + HA + '/api/websocket');
   ws.onmessage = function(m){
     var d = JSON.parse(m.data);
     if (d.type === 'auth_required') ws.send(JSON.stringify({type:'auth', access_token:c.token}));
-    else if (d.type === 'auth_ok') { log('Logget ind'); ws.send(JSON.stringify({id:1, type:'get_states'})); }
+    else if (d.type === 'auth_ok') {
+      ws.send(JSON.stringify({id:1, type:'get_states'}));
+      ws.send(JSON.stringify({id:2, type:'subscribe_events', event_type:'state_changed'}));
+    }
     else if (d.type === 'auth_invalid') log('Forkert token');
-    else if (d.type === 'result' && d.id === 1) show(d.result, c.filter || '');
+    else if (d.type === 'result' && d.id === 1 && d.success) {
+      S = {};
+      d.result.forEach(function(x){ if (x.entity_id.indexOf('.' + P + '_') > -1) S[x.entity_id] = x; });
+      seen = true;
+      $('main').style.display = 'grid';
+      render(); camTick();
+      log('Forbundet');
+      setTimeout(function(){ log(''); }, 3000);
+    }
+    else if (d.type === 'event' && d.event && d.event.event_type === 'state_changed') {
+      var ns = d.event.data.new_state;
+      if (ns && ns.entity_id.indexOf('.' + P + '_') > -1) {
+        S[ns.entity_id] = ns;
+        if (!dirty) { dirty = true; setTimeout(render, 400); }
+      }
+    }
   };
-  ws.onerror = function(){ showSetup('WebSocket-fejl. Tjek adressen.'); };
+  ws.onclose = function(){
+    if (!seen) showSetup('Kunne ikke forbinde. Tjek adressen.');
+    else { log('Forbindelsen blev afbrudt, prøver igen...'); setTimeout(connect, 5000); }
+  };
 }
 
-function show(states, f){
-  f = f.toLowerCase();
-  var h = '', n = 0;
-  states.forEach(function(x){
-    if (x.entity_id.toLowerCase().indexOf(f) > -1) { n++; h += esc(x.entity_id) + ': ' + esc(x.state) + '<br>'; }
-  });
-  document.getElementById('out').innerHTML = h;
-  log('Fandt ' + n + ' entiteter');
-}
-
+setInterval(camTick, 5000);
 if (HA) load(); else showSetup('Skriv adressen til Home Assistant');
-</script></body></html>
+</script>
+</body></html>
